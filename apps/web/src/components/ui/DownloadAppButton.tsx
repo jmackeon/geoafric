@@ -12,7 +12,7 @@ interface DownloadAppButtonProps {
 }
 
 const DEFAULT_APK_URL =
-  'https://expo.dev/artifacts/eas/vralxWg324YtcJoP86z299FLb7vRTqZki05Qsm6gdYE.apk';
+  'https://expo.dev/artifacts/eas/9LWuCAHaalKHhstCpnB0J0-5kVVmXJMwGGrM9LRGXqo.apk';
 
 export function DownloadAppButton({
   variant = 'primary',
