@@ -25,8 +25,8 @@ export class PlacesService {
     private supabase: SupabaseService,
     private config: ConfigService,
   ) {
-    this.mapsKey      = this.config.get('GOOGLE_MAPS_SERVER_KEY') ?? '';
-    this.vertexKey    = this.config.get('VERTEX_AI_API_KEY') ?? '';
+    this.mapsKey      = this.config.get('GOOGLE_MAPS_SERVER_KEY') ?? this.config.get('GOOGLE_MAPS_API_KEY') ?? '';
+    this.vertexKey    = this.config.get('GEMINI_API_KEY') ?? this.config.get('VERTEX_AI_API_KEY') ?? '';
     this.vertexProject = this.config.get('VERTEX_AI_PROJECT') ?? '';
   }
 
