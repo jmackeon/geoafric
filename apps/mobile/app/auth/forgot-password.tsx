@@ -11,6 +11,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/Button';
 import { Input } from '@/components/Input';
 import { api } from '@/lib/api';
+import { getSupabaseClient } from '@/lib/supabase';
 import { colors, radius, spacing, typography, shadows } from '@/lib/theme';
 
 export default function ForgotPasswordScreen() {
@@ -26,6 +27,12 @@ export default function ForgotPasswordScreen() {
       setSent(true);
       Toast.show({ type: 'success', text1: 'Reset link sent', text2: 'Check your inbox' });
     } catch {
+      try {
+        const supabase = await getSupabaseClient();
+        await supabase.auth.resetPasswordForEmail(email.trim(), {
+          redirectTo: 'geoafric://auth/reset-password',
+        });
+      } catch {}
       // For privacy, we show success regardless
       setSent(true);
       Toast.show({ type: 'success', text1: 'If that email exists, a link was sent' });

@@ -16,7 +16,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "africa.alphaz.geoafric",
       "config": {
-        "googleMapsApiKey": "AIzaSyBvk7aeTI4aqlD7oYm4EuQmRSeTDVg6d2w"
+        "googleMapsApiKey": "$EXPO_PUBLIC_GOOGLE_MAPS_KEY"
       },
       "infoPlist": {
         "NSLocationWhenInUseUsageDescription": "GeoAfric uses your location to keep your family safe and show nearby places.",
@@ -40,7 +40,7 @@
       ],
       "config": {
         "googleMaps": {
-          "apiKey": "YAIzaSyBvk7aeTI4aqlD7oYm4EuQmRSeTDVg6d2w"
+          "apiKey": "$EXPO_PUBLIC_GOOGLE_MAPS_KEY"
         }
       }
     },

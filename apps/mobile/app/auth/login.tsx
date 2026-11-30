@@ -11,16 +11,17 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button } from '@/components/Button';
 import { Input } from '@/components/Input';
 import { AfricaMesh } from '@/components/AfricaMesh';
-import { api, tokenStorage } from '@/lib/api';
 import { useAuthStore } from '@geoafric/shared';
+import { loginWithEmail, loginWithGoogle } from '@/lib/auth-service';
 import { colors, radius, spacing, typography, shadows } from '@/lib/theme';
 
 export default function LoginScreen() {
   const { setUser } = useAuthStore();
-  const [email,    setEmail]    = useState('');
-  const [password, setPassword] = useState('');
-  const [loading,  setLoading]  = useState(false);
-  const [errors,   setErrors]   = useState<{ email?: string; password?: string }>({});
+  const [email,         setEmail]         = useState('');
+  const [password,      setPassword]      = useState('');
+  const [loading,       setLoading]       = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [errors,        setErrors]        = useState<{ email?: string; password?: string }>({});
 
   const handleLogin = async () => {
     setErrors({});
@@ -29,17 +30,34 @@ export default function LoginScreen() {
 
     setLoading(true);
     try {
-      const { data } = await api.post('/auth/login', { email: email.trim(), password });
-      await tokenStorage.setToken(data.access_token);
-      await tokenStorage.setRefreshToken(data.refresh_token);
-      setUser(data.user);
+      const user = await loginWithEmail(email, password);
+      setUser(user);
       Toast.show({ type: 'success', text1: 'Welcome back!' });
-      router.replace(data.user.onboarded ? '/(tabs)' : '/onboarding');
+      router.replace(user.onboarded ? '/(tabs)' : '/onboarding');
     } catch (err: any) {
-      const msg = err?.response?.data?.message ?? 'Login failed. Check your credentials.';
+      const msg = err?.message ?? 'Login failed. Check your credentials.';
       Toast.show({ type: 'error', text1: msg });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setGoogleLoading(true);
+    try {
+      const user = await loginWithGoogle();
+      if (user) {
+        setUser(user);
+        Toast.show({ type: 'success', text1: 'Welcome back!' });
+        router.replace(user.onboarded ? '/(tabs)' : '/onboarding');
+      }
+    } catch (err: any) {
+      Toast.show({
+        type: 'error',
+        text1: err?.message || 'Google sign-in failed. Please try again.',
+      });
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -84,7 +102,7 @@ export default function LoginScreen() {
               </Pressable>
             </Link>
 
-            <Button label="Sign in" onPress={handleLogin} loading={loading} fullWidth />
+            <Button label="Sign in" onPress={handleLogin} loading={loading} disabled={googleLoading} fullWidth />
 
             <View style={styles.dividerRow}>
               <View style={styles.divider} />
@@ -92,8 +110,14 @@ export default function LoginScreen() {
               <View style={styles.divider} />
             </View>
 
-            <Button label="Continue with Google" variant="ghost" fullWidth
-              onPress={() => Toast.show({ type: 'info', text1: 'Google sign-in coming soon' })} />
+            <Button
+              label="Continue with Google"
+              variant="ghost"
+              fullWidth
+              loading={googleLoading}
+              disabled={loading}
+              onPress={handleGoogleLogin}
+            />
           </View>
 
           <View style={styles.footerRow}>

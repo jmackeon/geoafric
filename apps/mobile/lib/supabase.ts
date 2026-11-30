@@ -1,19 +1,16 @@
 import { createClient } from '@supabase/supabase-js';
 import { tokenStorage } from './storage';
 
-// IMPORTANT: Do NOT cache a singleton here — same rule as the web client
-// (apps/web/src/lib/supabase.ts). Build a fresh client per call so it always
-// carries the current access token.
-//
-// Auth/profile/location/etc. all go through the NestJS API (lib/api.ts).
-// This client exists only for the handful of features that have no NestJS
-// endpoint and query Supabase tables directly on web too (e.g. the
-// notification_preferences table on the Settings page) — mirror that here
-// rather than inventing a new backend endpoint.
+export const SUPABASE_URL =
+  process.env.EXPO_PUBLIC_SUPABASE_URL || 'https://jhzifjzohrofdxqrlcnq.supabase.co';
+export const SUPABASE_ANON_KEY =
+  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
+  'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpoemlmanpvaHJvZmR4cXJsY25xIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzcwODYwMzAsImV4cCI6MjA5MjY2MjAzMH0.wRvIU3xyTqM7sRQD-ooz64-er_HiPEPySjRRP9ZLW9A';
+
 export async function getSupabaseClient() {
   const client = createClient(
-    process.env.EXPO_PUBLIC_SUPABASE_URL!,
-    process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY!,
+    SUPABASE_URL,
+    SUPABASE_ANON_KEY,
     { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } },
   );
 

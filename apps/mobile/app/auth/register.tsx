@@ -10,17 +10,18 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { Button } from '@/components/Button';
 import { Input } from '@/components/Input';
-import { api, tokenStorage } from '@/lib/api';
 import { useAuthStore } from '@geoafric/shared';
+import { registerWithEmail, loginWithGoogle } from '@/lib/auth-service';
 import { colors, radius, spacing, typography, shadows } from '@/lib/theme';
 
 export default function RegisterScreen() {
   const { setUser } = useAuthStore();
-  const [fullName, setFullName] = useState('');
-  const [email,    setEmail]    = useState('');
-  const [password, setPassword] = useState('');
-  const [loading,  setLoading]  = useState(false);
-  const [errors,   setErrors]   = useState<Record<string, string>>({});
+  const [fullName,      setFullName]      = useState('');
+  const [email,         setEmail]         = useState('');
+  const [password,      setPassword]      = useState('');
+  const [loading,       setLoading]       = useState(false);
+  const [googleLoading, setGoogleLoading] = useState(false);
+  const [errors,        setErrors]        = useState<Record<string, string>>({});
 
   const handleRegister = async () => {
     const newErrors: Record<string, string> = {};
@@ -32,26 +33,46 @@ export default function RegisterScreen() {
 
     setLoading(true);
     try {
-      const { data } = await api.post('/auth/register', {
-        email: email.trim(), password, full_name: fullName.trim(),
-      });
-      if (data.session) {
-        await tokenStorage.setToken(data.session.access_token);
-        await tokenStorage.setRefreshToken(data.session.refresh_token);
-        setUser(data.user);
+      const result = await registerWithEmail(email, password, fullName);
+      if (result.requiresConfirmation) {
+        Toast.show({
+          type: 'success',
+          text1: 'Check your email to confirm',
+          text2: 'We sent a verification link to your email address.',
+          visibilityTime: 6000,
+        });
+        router.replace('/auth/login');
+      } else if (result.user) {
+        setUser(result.user);
         Toast.show({ type: 'success', text1: 'Account created! 🎉' });
         router.replace('/onboarding');
-      } else {
-        Toast.show({ type: 'success', text1: 'Check your email to confirm', visibilityTime: 5000 });
-        router.replace('/auth/login');
       }
     } catch (err: any) {
       Toast.show({
         type: 'error',
-        text1: err?.response?.data?.message ?? 'Registration failed',
+        text1: err?.message ?? 'Registration failed',
       });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleGoogleRegister = async () => {
+    setGoogleLoading(true);
+    try {
+      const user = await loginWithGoogle();
+      if (user) {
+        setUser(user);
+        Toast.show({ type: 'success', text1: 'Account created! 🎉' });
+        router.replace(user.onboarded ? '/(tabs)' : '/onboarding');
+      }
+    } catch (err: any) {
+      Toast.show({
+        type: 'error',
+        text1: err?.message || 'Google sign-up failed. Please try again.',
+      });
+    } finally {
+      setGoogleLoading(false);
     }
   };
 
@@ -86,7 +107,22 @@ export default function RegisterScreen() {
               By signing up you agree to our Terms of Service and Privacy Policy.
             </Text>
 
-            <Button label="Create account" onPress={handleRegister} loading={loading} fullWidth />
+            <Button label="Create account" onPress={handleRegister} loading={loading} disabled={googleLoading} fullWidth />
+
+            <View style={styles.dividerRow}>
+              <View style={styles.divider} />
+              <Text style={[typography.caption, { paddingHorizontal: spacing.md }]}>or</Text>
+              <View style={styles.divider} />
+            </View>
+
+            <Button
+              label="Continue with Google"
+              variant="ghost"
+              fullWidth
+              loading={googleLoading}
+              disabled={loading}
+              onPress={handleGoogleRegister}
+            />
           </View>
 
           <View style={styles.footerRow}>
@@ -123,6 +159,12 @@ const styles = StyleSheet.create({
     padding: spacing['2xl'],
     marginTop: -spacing['2xl'],
   },
+  dividerRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginVertical: spacing.lg,
+  },
+  divider: { flex: 1, height: 1, backgroundColor: colors.border },
   footerRow: {
     flexDirection: 'row',
     justifyContent: 'center',
