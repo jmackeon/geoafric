@@ -8,18 +8,21 @@
       "developmentClient": true,
       "distribution": "internal",
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://geoafric.onrender.com",
         "EXPO_PUBLIC_SUPABASE_URL": "https://jhzifjzohrofdxqrlcnq.supabase.co"
       }
     },
     "preview": {
       "distribution": "internal",
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://geoafric.onrender.com",
         "EXPO_PUBLIC_SUPABASE_URL": "https://jhzifjzohrofdxqrlcnq.supabase.co"
       }
     },
     "production": {
       "autoIncrement": true,
       "env": {
+        "EXPO_PUBLIC_API_URL": "https://geoafric.onrender.com",
         "EXPO_PUBLIC_SUPABASE_URL": "https://jhzifjzohrofdxqrlcnq.supabase.co"
       }
     }
