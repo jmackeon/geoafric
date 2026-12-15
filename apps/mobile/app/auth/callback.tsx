@@ -10,6 +10,7 @@ import { colors, typography } from '@/lib/theme';
 export default function AuthCallbackScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
+  const incomingUrl = Linking.useURL();
   const { setUser } = useAuthStore();
 
   useEffect(() => {
@@ -17,8 +18,15 @@ export default function AuthCallbackScreen() {
 
     const processAuth = async () => {
       try {
+        // If WebBrowser.openAuthSessionAsync already signed the user in, route forward cleanly.
+        const currentState = useAuthStore.getState();
+        if (currentState.isAuthenticated && currentState.user) {
+          router.replace(currentState.user.onboarded ? '/(tabs)' : '/onboarding');
+          return;
+        }
+
         const initialUrl = await Linking.getInitialURL();
-        const currentUrl = initialUrl || '';
+        const currentUrl = incomingUrl || initialUrl || '';
 
         if (currentUrl.includes('access_token') || currentUrl.includes('code')) {
           const user = await handleAuthCallbackUrl(currentUrl);
@@ -38,7 +46,15 @@ export default function AuthCallbackScreen() {
           return;
         }
 
-        router.replace('/auth/login');
+        // Wait briefly in case openAuthSessionAsync in loginWithGoogle is still finishing
+        await new Promise((r) => setTimeout(r, 400));
+        if (!active) return;
+        const latestState = useAuthStore.getState();
+        if (latestState.isAuthenticated && latestState.user) {
+          router.replace(latestState.user.onboarded ? '/(tabs)' : '/onboarding');
+        } else {
+          router.replace('/auth/login');
+        }
       } catch (err: any) {
         if (!active) return;
         Toast.show({
@@ -51,7 +67,7 @@ export default function AuthCallbackScreen() {
 
     processAuth();
     return () => { active = false; };
-  }, [params, router, setUser]);
+  }, [incomingUrl, params, router, setUser]);
 
   return (
     <View style={styles.container}>
