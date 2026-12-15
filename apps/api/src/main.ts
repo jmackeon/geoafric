@@ -21,16 +21,24 @@ async function bootstrap() {
       if (/^https?:\/\/(192\.168|10\.|172\.(1[6-9]|2[0-9]|3[01]))\.\d+\.\d+(:\d+)?$/.test(origin))
         return callback(null, true);
 
-      // Allow Render.com preview and production deployments
-      if (/^https:\/\/[^.]+\.onrender\.com$/.test(origin)) return callback(null, true);
+      // Allow Render.com and Vercel preview/production deployments
+      if (/^https:\/\/[^.]+\.(onrender|vercel)\.app$/.test(origin)) return callback(null, true);
 
-      // Allow production domains
-      const allowed = [
+      // Allow production domains (supports comma-separated FRONTEND_URL)
+      const envOrigins = (process.env.FRONTEND_URL || '')
+        .split(',')
+        .map((u) => u.trim().replace(/\/$/, ''))
+        .filter(Boolean);
+
+      const allowed = new Set([
+        'https://app.geoafric.com',
+        'https://www.geoafric.com',
+        'https://geoafric.com',
         'https://geoafric.app',
         'https://www.geoafric.app',
-        process.env.FRONTEND_URL,
-      ].filter(Boolean);
-      if (allowed.includes(origin)) return callback(null, true);
+        ...envOrigins,
+      ]);
+      if (allowed.has(origin.replace(/\/$/, ''))) return callback(null, true);
 
       callback(new Error(`CORS blocked: ${origin}`), false);
     },

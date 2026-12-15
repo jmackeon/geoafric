@@ -74,6 +74,7 @@ export default function DiscoverPage() {
   const [recLoading, setRecLoading]       = useState(false);
   const [selected, setSelected]           = useState<Place | null>(null);
   const searchTimer                       = useRef<any>(null);
+  const queryMounted                      = useRef(false);
 
   // Load saved places on mount
   useEffect(() => {
@@ -86,8 +87,12 @@ export default function DiscoverPage() {
     if (activeTab === 'discover') doSearch();
   }, [activeCategory, position]);
 
-  // Debounced search on query change
+  // Debounced search on query change (skip initial mount since above effect already searches)
   useEffect(() => {
+    if (!queryMounted.current) {
+      queryMounted.current = true;
+      return;
+    }
     clearTimeout(searchTimer.current);
     searchTimer.current = setTimeout(() => {
       if (activeTab === 'discover') doSearch();
@@ -107,7 +112,7 @@ export default function DiscoverPage() {
       });
       setPlaces(data ?? []);
     } catch {
-      toast.error('Search failed. Showing sample places.');
+      toast.error('Search failed. Please try again.', { id: 'discover-search-error' });
     } finally {
       setLoading(false);
     }
