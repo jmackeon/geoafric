@@ -103,7 +103,7 @@ export default function FamilyPage() {
   );
 
   // ── Empty state ──────────────────────────────────────────────────────────────
-  if (families.length === 0 && !showCreate && !showJoin) return (
+  if (families.length === 0) return (
     <div style={{ maxWidth: '520px', margin: '0 auto' }}>
       <div style={{ textAlign: 'center', padding: '48px 24px', background: 'white',
         borderRadius: '24px', boxShadow: '0 2px 16px rgba(13,27,61,0.08)', marginBottom: '16px' }}>
@@ -119,13 +119,13 @@ export default function FamilyPage() {
           Create a family group to share locations, monitor health, and set safety zones together.
         </p>
         <div style={{ display: 'flex', gap: '12px', justifyContent: 'center', flexWrap: 'wrap' }}>
-          <button onClick={() => setShowJoin(true)}
+          <button onClick={() => { setShowJoin(true); setShowCreate(false); }}
             style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '13px 20px',
               borderRadius: '14px', border: '2px solid #E5E7EB', background: 'white',
               fontSize: '14px', fontWeight: 700, color: '#0D1B3D', cursor: 'pointer', fontFamily: 'inherit' }}>
             <QrCode style={{ width: '16px', height: '16px' }} /> Join with code
           </button>
-          <button onClick={() => setShowCreate(true)}
+          <button onClick={() => { setShowCreate(true); setShowJoin(false); }}
             style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '13px 20px',
               borderRadius: '14px', border: 'none', background: '#F5A623',
               fontSize: '14px', fontWeight: 700, color: '#0D1B3D', cursor: 'pointer',
