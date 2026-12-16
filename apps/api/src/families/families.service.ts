@@ -5,6 +5,7 @@ import {
   ConflictException,
   BadRequestException,
 } from '@nestjs/common';
+import { randomBytes } from 'crypto';
 import { SupabaseService } from '../supabase/supabase.service';
 import {
   CreateFamilyDto, UpdateFamilyDto, InviteMemberDto,
@@ -12,33 +13,42 @@ import {
   CreateGeofenceDto, UpdateGeofenceDto,
 } from './families.dto';
 
-// Generate a short invite code like "FMLY-A3X9"
+// Unambiguous 32-char alphabet (excludes 0/O and 1/I) for readable, collision-resistant codes
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
 function generateInviteCode(): string {
-  const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const part = () => Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
-  return `FMLY-${part()}`;
+  const bytes = randomBytes(8);
+  let raw = '';
+  for (let i = 0; i < 8; i++) {
+    raw += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  }
+  return `FMLY-${raw.slice(0, 4)}-${raw.slice(4)}`;
 }
 
 @Injectable()
 export class FamiliesService {
   constructor(private supabase: SupabaseService) {}
 
+  private async generateUniqueFamilyCode(): Promise<string> {
+    for (let i = 0; i < 8; i++) {
+      const code = generateInviteCode();
+      const { data } = await this.supabase.admin
+        .from('families')
+        .select('id')
+        .eq('invite_code', code)
+        .maybeSingle();
+      if (!data) return code;
+    }
+    return generateInviteCode();
+  }
+
   // ── Create a family ────────────────────────────────────────────────────────
   async createFamily(userId: string, dto: CreateFamilyDto) {
-    // Check user doesn't already own a family
-    const { data: existing } = await this.supabase.admin
-      .from('families')
-      .select('id')
-      .eq('owner_id', userId)
-      .single();
-
-    if (existing) {
-      throw new ConflictException('You already own a family group. Upgrade your plan to create multiple families.');
-    }
+    const inviteCode = await this.generateUniqueFamilyCode();
 
     const { data: family, error } = await this.supabase.admin
       .from('families')
-      .insert({ name: dto.name, owner_id: userId })
+      .insert({ name: dto.name, owner_id: userId, invite_code: inviteCode })
       .select()
       .single();
 
@@ -212,42 +222,59 @@ export class FamiliesService {
 
   // ── Join a family via invite code ─────────────────────────────────────────
   async joinFamily(userId: string, dto: JoinFamilyDto) {
-    const code = dto.invite_code.toUpperCase();
+    const code = dto.invite_code.trim().toUpperCase();
 
-    const { data: invite, error } = await this.supabase.admin
+    // 1. Check dedicated 7-day invitation codes first
+    const { data: invite } = await this.supabase.admin
       .from('family_invitations')
       .select('*')
       .eq('invite_code', code)
-      .single();
+      .maybeSingle();
 
-    if (error || !invite) throw new NotFoundException('Invalid invite code.');
-    if (invite.status !== 'pending') throw new BadRequestException(`This invite has been ${invite.status}.`);
-    if (new Date(invite.expires_at) < new Date()) throw new BadRequestException('This invite has expired.');
+    let targetFamilyId: string | null = null;
+
+    if (invite) {
+      if (invite.status !== 'pending') throw new BadRequestException(`This invite has been ${invite.status}.`);
+      if (new Date(invite.expires_at) < new Date()) throw new BadRequestException('This invite has expired.');
+      targetFamilyId = invite.family_id;
+    } else {
+      // 2. Fall back to the family's own shareable invite_code
+      const { data: family } = await this.supabase.admin
+        .from('families')
+        .select('id')
+        .eq('invite_code', code)
+        .maybeSingle();
+      if (family) targetFamilyId = family.id;
+    }
+
+    if (!targetFamilyId) throw new NotFoundException('Invalid invite code.');
 
     // Check not already a member
     const { data: existing } = await this.supabase.admin
       .from('family_members')
       .select('id')
-      .eq('family_id', invite.family_id)
+      .eq('family_id', targetFamilyId)
       .eq('user_id', userId)
-      .single();
+      .maybeSingle();
 
     if (existing) throw new ConflictException('You are already a member of this family.');
 
     // Add member
     await this.supabase.admin.from('family_members').insert({
-      family_id: invite.family_id,
+      family_id: targetFamilyId,
       user_id:   userId,
       role:      'member',
     });
 
-    // Mark invite as accepted
-    await this.supabase.admin
-      .from('family_invitations')
-      .update({ status: 'accepted', accepted_by: userId, accepted_at: new Date().toISOString() })
-      .eq('id', invite.id);
+    // Mark invitation accepted if it came from family_invitations
+    if (invite) {
+      await this.supabase.admin
+        .from('family_invitations')
+        .update({ status: 'accepted', accepted_by: userId, accepted_at: new Date().toISOString() })
+        .eq('id', invite.id);
+    }
 
-    return { message: 'Welcome to the family!', family_id: invite.family_id };
+    return { message: 'Welcome to the family!', family_id: targetFamilyId };
   }
 
   // ── Remove a member ───────────────────────────────────────────────────────

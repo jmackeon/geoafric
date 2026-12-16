@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
@@ -46,6 +46,21 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const { user, logout } = useAuthStore();
   const { t } = useTranslation();
   const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  // Prefetch all dashboard route chunks on mount so tab switching is instant
+  useEffect(() => {
+    const routes = [
+      '/dashboard',
+      '/dashboard/location',
+      '/dashboard/health',
+      '/dashboard/discover',
+      '/dashboard/solar',
+      '/dashboard/family',
+      '/dashboard/billing',
+      '/dashboard/settings',
+    ];
+    routes.forEach((route) => router.prefetch(route));
+  }, [router]);
 
   const NAV = [
     { href: '/dashboard',          icon: Home,       label: 'Home'                              },
@@ -128,7 +143,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           {NAV.map(({ href, icon: Icon, label }) => {
             const active = pathname === href || (href !== '/dashboard' && pathname.startsWith(href));
             return (
-              <Link key={href} href={href} onClick={() => setSidebarOpen(false)}
+              <Link key={href} href={href} prefetch={true} onClick={() => setSidebarOpen(false)}
                 style={{ display: 'flex', alignItems: 'center', gap: '11px',
                   padding: '10px 14px', borderRadius: '12px', textDecoration: 'none',
                   position: 'relative', overflow: 'hidden',

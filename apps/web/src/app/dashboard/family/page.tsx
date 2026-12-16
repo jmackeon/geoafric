@@ -1,52 +1,116 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
-  Users, Plus, Copy, Check, UserPlus, LogOut,
+  Users, Plus, Copy, Check, UserPlus, Link2,
   Shield, Crown, MapPin, Loader2, QrCode,
-  AlertCircle, Trash2, ChevronRight,
 } from 'lucide-react';
 import toast from 'react-hot-toast';
 import { apiClient } from '@/lib/api/client';
 import { useAuthStore } from '@/lib/store/auth.store';
 
-interface Family { id: string; name: string; description: string | null; invite_code: string; }
-interface Member { id: string; user_id: string; role: string; joined_at: string; profiles: { full_name: string | null; avatar_url: string | null; }; }
+interface Family {
+  id: string;
+  name: string;
+  description?: string | null;
+  invite_code: string;
+}
+
+interface Member {
+  id: string;
+  user_id?: string;
+  role: string;
+  joined_at: string;
+  profiles: {
+    id?: string;
+    full_name: string | null;
+    avatar_url: string | null;
+  };
+}
+
+// Lightweight in-memory cache so switching back to Family renders instantly
+let cachedFamilies: Family[] | null = null;
+let cachedActiveId: string | null = null;
+const cachedMembersByFamily = new Map<string, Member[]>();
 
 export default function FamilyPage() {
   const { user } = useAuthStore();
-  const [families, setFamilies]     = useState<Family[]>([]);
-  const [members, setMembers]       = useState<Member[]>([]);
-  const [loading, setLoading]       = useState(true);
-  const [activeFamily, setActive]   = useState<Family | null>(null);
+  const [families, setFamilies]     = useState<Family[]>(() => cachedFamilies ?? []);
+  const [members, setMembers]       = useState<Member[]>(() =>
+    cachedActiveId ? (cachedMembersByFamily.get(cachedActiveId) ?? []) : [],
+  );
+  const [loading, setLoading]       = useState(() => cachedFamilies === null);
+  const [activeFamily, setActive]   = useState<Family | null>(() => {
+    if (!cachedFamilies?.length) return null;
+    return cachedFamilies.find(f => f.id === cachedActiveId) ?? cachedFamilies[0];
+  });
   const [showCreate, setShowCreate] = useState(false);
   const [showJoin, setShowJoin]     = useState(false);
   const [familyName, setFamilyName] = useState('');
   const [joinCode, setJoinCode]     = useState('');
   const [creating, setCreating]     = useState(false);
   const [joining, setJoining]       = useState(false);
-  const [copied, setCopied]         = useState(false);
+  const [copied, setCopied]         = useState<'code' | 'link' | null>(null);
 
-  useEffect(() => { loadFamilies(); }, []);
-
-  const loadFamilies = async () => {
-    setLoading(true);
-    try {
-      const { data } = await apiClient.get('/families');
-      setFamilies(data ?? []);
-      if (data?.length > 0) {
-        setActive(data[0]);
-        await loadMembers(data[0].id);
-      }
-    } catch { toast.error('Failed to load families'); }
-    finally { setLoading(false); }
-  };
-
-  const loadMembers = async (familyId: string) => {
+  const loadMembers = useCallback(async (familyId: string) => {
+    if (!familyId) return;
+    if (cachedMembersByFamily.has(familyId)) {
+      setMembers(cachedMembersByFamily.get(familyId)!);
+    }
     try {
       const { data } = await apiClient.get(`/families/${familyId}`);
-      setMembers(data?.members ?? []);
+      const list: Member[] = data?.family_members ?? data?.members ?? [];
+      cachedMembersByFamily.set(familyId, list);
+      setMembers(list);
     } catch {}
+  }, []);
+
+  const loadFamilies = useCallback(async (preferredId?: string) => {
+    if (cachedFamilies === null) setLoading(true);
+    try {
+      const { data } = await apiClient.get('/families');
+      // API returns [{ role, joined_at, families: { id, name, invite_code, ... } }]
+      const list: Family[] = (data ?? [])
+        .map((row: any) => row?.families ?? row)
+        .filter((f: any): f is Family => Boolean(f?.id));
+
+      cachedFamilies = list;
+      setFamilies(list);
+
+      if (list.length > 0) {
+        const targetId = preferredId ?? cachedActiveId ?? list[0].id;
+        const selected = list.find(f => f.id === targetId) ?? list[0];
+        cachedActiveId = selected.id;
+        setActive(selected);
+        await loadMembers(selected.id);
+      } else {
+        cachedActiveId = null;
+        setActive(null);
+        setMembers([]);
+      }
+    } catch {
+      toast.error('Failed to load families', { id: 'families-load-error' });
+    } finally {
+      setLoading(false);
+    }
+  }, [loadMembers]);
+
+  useEffect(() => {
+    loadFamilies();
+    if (typeof window !== 'undefined') {
+      const urlCode = new URLSearchParams(window.location.search).get('code');
+      if (urlCode) {
+        setJoinCode(urlCode.toUpperCase());
+        setShowJoin(true);
+        setShowCreate(false);
+      }
+    }
+  }, [loadFamilies]);
+
+  const selectFamily = (fam: Family) => {
+    cachedActiveId = fam.id;
+    setActive(fam);
+    loadMembers(fam.id);
   };
 
   const handleCreate = async () => {
@@ -54,33 +118,42 @@ export default function FamilyPage() {
     setCreating(true);
     try {
       const { data } = await apiClient.post('/families', { name: familyName.trim() });
-      toast.success('Family created! 🎉');
-      setFamilyName(''); setShowCreate(false);
-      await loadFamilies();
+      toast.success(`"${data?.name ?? familyName.trim()}" created!`);
+      setFamilyName('');
+      setShowCreate(false);
+      await loadFamilies(data?.id);
     } catch (err: any) {
       toast.error(err?.response?.data?.message ?? 'Failed to create family');
-    } finally { setCreating(false); }
+    } finally {
+      setCreating(false);
+    }
   };
 
   const handleJoin = async () => {
     if (!joinCode.trim()) { toast.error('Enter invite code'); return; }
     setJoining(true);
     try {
-      await apiClient.post('/families/join', { invite_code: joinCode.trim().toUpperCase() });
-      toast.success('Joined family! 🎉');
-      setJoinCode(''); setShowJoin(false);
-      await loadFamilies();
+      const { data } = await apiClient.post('/families/join', { invite_code: joinCode.trim().toUpperCase() });
+      toast.success('Joined family!');
+      setJoinCode('');
+      setShowJoin(false);
+      await loadFamilies(data?.family_id);
     } catch (err: any) {
       toast.error(err?.response?.data?.message ?? 'Invalid invite code');
-    } finally { setJoining(false); }
+    } finally {
+      setJoining(false);
+    }
   };
 
-  const copyCode = () => {
-    if (!activeFamily) return;
-    navigator.clipboard.writeText(activeFamily.invite_code);
-    setCopied(true);
-    toast.success('Invite code copied!');
-    setTimeout(() => setCopied(false), 2000);
+  const copyText = (kind: 'code' | 'link') => {
+    if (!activeFamily?.invite_code) return;
+    const text = kind === 'code'
+      ? activeFamily.invite_code
+      : `${window.location.origin}/dashboard/family?code=${encodeURIComponent(activeFamily.invite_code)}`;
+    navigator.clipboard.writeText(text);
+    setCopied(kind);
+    toast.success(kind === 'code' ? 'Invite code copied!' : 'Invite link copied!');
+    setTimeout(() => setCopied(null), 2000);
   };
 
   const getRoleIcon = (role: string) => {
@@ -102,11 +175,77 @@ export default function FamilyPage() {
     </div>
   );
 
+  // ── Reusable Create & Join cards ─────────────────────────────────────────────
+  const createCard = showCreate && (
+    <div style={{ background: 'white', borderRadius: '20px', padding: '24px',
+      boxShadow: '0 2px 16px rgba(13,27,61,0.08)' }}>
+      <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#0D1B3D', margin: '0 0 16px' }}>
+        {families.length > 0 ? 'Create another family' : 'Create a family'}
+      </h3>
+      <input value={familyName} onChange={e => setFamilyName(e.target.value)}
+        placeholder="e.g. The Mensah Family"
+        style={{ width: '100%', padding: '13px 16px', borderRadius: '14px', border: '1.5px solid #E5E7EB',
+          fontSize: '14px', color: '#0D1B3D', fontFamily: 'inherit',
+          marginBottom: '12px', boxSizing: 'border-box', outline: 'none' }}
+        onFocus={e => { e.target.style.borderColor = '#F5A623'; }}
+        onBlur={e  => { e.target.style.borderColor = '#E5E7EB'; }}
+        onKeyDown={e => e.key === 'Enter' && handleCreate()} />
+      <div style={{ display: 'flex', gap: '8px' }}>
+        <button onClick={() => setShowCreate(false)}
+          style={{ flex: 1, padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB',
+            background: 'white', fontWeight: 600, fontSize: '14px', cursor: 'pointer', fontFamily: 'inherit', color: '#6B7280' }}>
+          Cancel
+        </button>
+        <button onClick={handleCreate} disabled={creating}
+          style={{ flex: 2, padding: '12px', borderRadius: '12px', border: 'none',
+            background: '#F5A623', color: '#0D1B3D', fontWeight: 700, fontSize: '14px',
+            cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center',
+            justifyContent: 'center', gap: '8px', boxShadow: '0 4px 14px rgba(245,166,35,0.35)' }}>
+          {creating ? <Loader2 style={{ width: '16px', height: '16px', animation: 'fam-spin 1s linear infinite' }} /> : null}
+          {creating ? 'Creating…' : 'Create Family'}
+        </button>
+      </div>
+    </div>
+  );
+
+  const joinCard = showJoin && (
+    <div style={{ background: 'white', borderRadius: '20px', padding: '24px',
+      boxShadow: '0 2px 16px rgba(13,27,61,0.08)' }}>
+      <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#0D1B3D', margin: '0 0 16px' }}>
+        {families.length > 0 ? 'Join another family' : 'Join a family'}
+      </h3>
+      <input value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())}
+        placeholder="FMLY-XXXX-XXXX"
+        style={{ width: '100%', padding: '13px 16px', borderRadius: '14px', border: '1.5px solid #E5E7EB',
+          fontSize: '16px', fontWeight: 700, letterSpacing: '0.1em', color: '#0D1B3D',
+          fontFamily: 'inherit', marginBottom: '12px', boxSizing: 'border-box', outline: 'none',
+          textTransform: 'uppercase' }}
+        onFocus={e => { e.target.style.borderColor = '#00B67A'; }}
+        onBlur={e  => { e.target.style.borderColor = '#E5E7EB'; }}
+        onKeyDown={e => e.key === 'Enter' && handleJoin()} />
+      <div style={{ display: 'flex', gap: '8px' }}>
+        <button onClick={() => setShowJoin(false)}
+          style={{ flex: 1, padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB',
+            background: 'white', fontWeight: 600, fontSize: '14px', cursor: 'pointer', fontFamily: 'inherit', color: '#6B7280' }}>
+          Cancel
+        </button>
+        <button onClick={handleJoin} disabled={joining}
+          style={{ flex: 2, padding: '12px', borderRadius: '12px', border: 'none',
+            background: '#00B67A', color: 'white', fontWeight: 700, fontSize: '14px',
+            cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center',
+            justifyContent: 'center', gap: '8px' }}>
+          {joining ? <Loader2 style={{ width: '16px', height: '16px', animation: 'fam-spin 1s linear infinite' }} /> : null}
+          {joining ? 'Joining…' : 'Join Family'}
+        </button>
+      </div>
+    </div>
+  );
+
   // ── Empty state ──────────────────────────────────────────────────────────────
   if (families.length === 0) return (
-    <div style={{ maxWidth: '520px', margin: '0 auto' }}>
+    <div style={{ maxWidth: '520px', margin: '0 auto', display: 'flex', flexDirection: 'column', gap: '16px' }}>
       <div style={{ textAlign: 'center', padding: '48px 24px', background: 'white',
-        borderRadius: '24px', boxShadow: '0 2px 16px rgba(13,27,61,0.08)', marginBottom: '16px' }}>
+        borderRadius: '24px', boxShadow: '0 2px 16px rgba(13,27,61,0.08)' }}>
         <div style={{ width: '80px', height: '80px', borderRadius: '28px',
           background: 'linear-gradient(135deg, #0D1B3D, #12295C)',
           display: 'flex', alignItems: 'center', justifyContent: 'center', margin: '0 auto 20px' }}>
@@ -135,68 +274,8 @@ export default function FamilyPage() {
         </div>
       </div>
 
-      {/* Join form */}
-      {showJoin && (
-        <div style={{ background: 'white', borderRadius: '20px', padding: '24px',
-          boxShadow: '0 2px 16px rgba(13,27,61,0.08)', marginBottom: '16px' }}>
-          <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#0D1B3D', margin: '0 0 16px' }}>Join a family</h3>
-          <input value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())}
-            placeholder="FMLY-XXXX"
-            style={{ width: '100%', padding: '13px 16px', borderRadius: '14px', border: '1.5px solid #E5E7EB',
-              fontSize: '16px', fontWeight: 700, letterSpacing: '0.1em', color: '#0D1B3D',
-              fontFamily: 'inherit', marginBottom: '12px', boxSizing: 'border-box', outline: 'none',
-              textTransform: 'uppercase' }}
-            onFocus={e => { e.target.style.borderColor = '#00B67A'; }}
-            onBlur={e  => { e.target.style.borderColor = '#E5E7EB'; }}
-            onKeyDown={e => e.key === 'Enter' && handleJoin()} />
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={() => setShowJoin(false)}
-              style={{ flex: 1, padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB',
-                background: 'white', fontWeight: 600, fontSize: '14px', cursor: 'pointer', fontFamily: 'inherit', color: '#6B7280' }}>
-              Cancel
-            </button>
-            <button onClick={handleJoin} disabled={joining}
-              style={{ flex: 2, padding: '12px', borderRadius: '12px', border: 'none',
-                background: '#00B67A', color: 'white', fontWeight: 700, fontSize: '14px',
-                cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center',
-                justifyContent: 'center', gap: '8px' }}>
-              {joining ? <Loader2 style={{ width: '16px', height: '16px', animation: 'fam-spin 1s linear infinite' }} /> : null}
-              {joining ? 'Joining…' : 'Join Family'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Create form */}
-      {showCreate && (
-        <div style={{ background: 'white', borderRadius: '20px', padding: '24px',
-          boxShadow: '0 2px 16px rgba(13,27,61,0.08)' }}>
-          <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#0D1B3D', margin: '0 0 16px' }}>Create a family</h3>
-          <input value={familyName} onChange={e => setFamilyName(e.target.value)}
-            placeholder="e.g. The Mensah Family"
-            style={{ width: '100%', padding: '13px 16px', borderRadius: '14px', border: '1.5px solid #E5E7EB',
-              fontSize: '14px', color: '#0D1B3D', fontFamily: 'inherit',
-              marginBottom: '12px', boxSizing: 'border-box', outline: 'none' }}
-            onFocus={e => { e.target.style.borderColor = '#F5A623'; }}
-            onBlur={e  => { e.target.style.borderColor = '#E5E7EB'; }}
-            onKeyDown={e => e.key === 'Enter' && handleCreate()} />
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={() => setShowCreate(false)}
-              style={{ flex: 1, padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB',
-                background: 'white', fontWeight: 600, fontSize: '14px', cursor: 'pointer', fontFamily: 'inherit', color: '#6B7280' }}>
-              Cancel
-            </button>
-            <button onClick={handleCreate} disabled={creating}
-              style={{ flex: 2, padding: '12px', borderRadius: '12px', border: 'none',
-                background: '#F5A623', color: '#0D1B3D', fontWeight: 700, fontSize: '14px',
-                cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center',
-                justifyContent: 'center', gap: '8px', boxShadow: '0 4px 14px rgba(245,166,35,0.35)' }}>
-              {creating ? <Loader2 style={{ width: '16px', height: '16px', animation: 'fam-spin 1s linear infinite' }} /> : null}
-              {creating ? 'Creating…' : 'Create Family'}
-            </button>
-          </div>
-        </div>
-      )}
+      {joinCard}
+      {createCard}
       <style>{`@keyframes fam-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}`}</style>
     </div>
   );
@@ -204,6 +283,43 @@ export default function FamilyPage() {
   // ── Family dashboard ──────────────────────────────────────────────────────────
   return (
     <div style={{ maxWidth: '800px', display: 'flex', flexDirection: 'column', gap: '20px' }}>
+
+      {/* Family switcher + Create/Join actions */}
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {families.map(fam => {
+            const isActive = fam.id === activeFamily?.id;
+            return (
+              <button key={fam.id} onClick={() => selectFamily(fam)}
+                style={{ padding: '9px 16px', borderRadius: '12px', fontSize: '13px', fontWeight: 700,
+                  cursor: 'pointer', fontFamily: 'inherit', transition: 'all 0.15s',
+                  border: isActive ? '1.5px solid #0D1B3D' : '1.5px solid #E5E7EB',
+                  background: isActive ? '#0D1B3D' : 'white',
+                  color: isActive ? 'white' : '#4B5563' }}>
+                {fam.name}
+              </button>
+            );
+          })}
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          <button onClick={() => { setShowJoin(v => !v); setShowCreate(false); }}
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '9px 14px',
+              borderRadius: '12px', border: '1.5px solid #E5E7EB', background: 'white',
+              color: '#0D1B3D', fontWeight: 700, fontSize: '13px', cursor: 'pointer', fontFamily: 'inherit' }}>
+            <UserPlus style={{ width: '14px', height: '14px' }} /> Join
+          </button>
+          <button onClick={() => { setShowCreate(v => !v); setShowJoin(false); }}
+            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '9px 14px',
+              borderRadius: '12px', border: 'none', background: '#F5A623',
+              color: '#0D1B3D', fontWeight: 700, fontSize: '13px', cursor: 'pointer', fontFamily: 'inherit' }}>
+            <Plus style={{ width: '14px', height: '14px' }} /> New family
+          </button>
+        </div>
+      </div>
+
+      {createCard}
+      {joinCard}
 
       {/* Family header card */}
       {activeFamily && (
@@ -230,20 +346,29 @@ export default function FamilyPage() {
             </div>
 
             {/* Invite code */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '14px 16px',
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px', padding: '14px 16px', flexWrap: 'wrap',
               borderRadius: '16px', background: 'rgba(255,255,255,0.08)', border: '1px solid rgba(255,255,255,0.12)' }}>
-              <div style={{ flex: 1 }}>
+              <div style={{ flex: 1, minWidth: '160px' }}>
                 <p style={{ fontSize: '11px', color: 'rgba(255,255,255,0.5)', margin: '0 0 3px', fontWeight: 600 }}>Invite Code</p>
                 <p style={{ fontSize: '20px', fontWeight: 900, margin: 0, letterSpacing: '0.12em', color: '#F5A623',
-                  fontFamily: 'Sora, sans-serif' }}>{activeFamily.invite_code}</p>
+                  fontFamily: 'Sora, sans-serif' }}>{activeFamily.invite_code || '—'}</p>
               </div>
-              <button onClick={copyCode}
-                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 16px',
-                  borderRadius: '12px', border: 'none', background: copied ? '#00B67A' : '#F5A623',
+              <button onClick={() => copyText('code')}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 14px',
+                  borderRadius: '12px', border: 'none', background: copied === 'code' ? '#00B67A' : '#F5A623',
                   color: '#0D1B3D', fontWeight: 700, fontSize: '13px', cursor: 'pointer',
                   fontFamily: 'inherit', transition: 'background 0.2s' }}>
-                {copied ? <Check style={{ width: '14px', height: '14px' }} /> : <Copy style={{ width: '14px', height: '14px' }} />}
-                {copied ? 'Copied!' : 'Copy'}
+                {copied === 'code' ? <Check style={{ width: '14px', height: '14px' }} /> : <Copy style={{ width: '14px', height: '14px' }} />}
+                {copied === 'code' ? 'Copied!' : 'Copy Code'}
+              </button>
+              <button onClick={() => copyText('link')}
+                style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '10px 14px',
+                  borderRadius: '12px', border: '1px solid rgba(255,255,255,0.2)',
+                  background: copied === 'link' ? '#00B67A' : 'rgba(255,255,255,0.1)',
+                  color: 'white', fontWeight: 700, fontSize: '13px', cursor: 'pointer',
+                  fontFamily: 'inherit', transition: 'background 0.2s' }}>
+                {copied === 'link' ? <Check style={{ width: '14px', height: '14px' }} /> : <Link2 style={{ width: '14px', height: '14px' }} />}
+                {copied === 'link' ? 'Link Copied!' : 'Copy Link'}
               </button>
             </div>
           </div>
@@ -257,12 +382,9 @@ export default function FamilyPage() {
           <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#0D1B3D', fontFamily: 'Sora, sans-serif', margin: 0 }}>
             Members
           </h3>
-          <button onClick={() => { setShowJoin(true); setShowCreate(false); }}
-            style={{ display: 'flex', alignItems: 'center', gap: '6px', padding: '8px 14px',
-              borderRadius: '12px', border: 'none', background: '#F5A623',
-              color: '#0D1B3D', fontWeight: 700, fontSize: '13px', cursor: 'pointer', fontFamily: 'inherit' }}>
-            <UserPlus style={{ width: '14px', height: '14px' }} /> Invite
-          </button>
+          <span style={{ fontSize: '12px', color: '#6B7280', fontWeight: 600 }}>
+            Share the code or link above to invite family
+          </span>
         </div>
 
         {members.length === 0 ? (
@@ -276,7 +398,8 @@ export default function FamilyPage() {
             {members.map(member => {
               const name = member.profiles?.full_name ?? 'Family member';
               const initial = name[0]?.toUpperCase() ?? 'F';
-              const isMe = member.user_id === user?.id;
+              const memberUserId = member.user_id ?? member.profiles?.id;
+              const isMe = memberUserId === user?.id;
               const { bg, color } = getRoleBg(member.role);
               return (
                 <div key={member.id} style={{ display: 'flex', alignItems: 'center', gap: '12px',
@@ -313,40 +436,6 @@ export default function FamilyPage() {
           </div>
         )}
       </div>
-
-      {/* Join modal */}
-      {showJoin && (
-        <div style={{ background: 'white', borderRadius: '20px', padding: '24px',
-          boxShadow: '0 2px 12px rgba(13,27,61,0.07)' }}>
-          <h3 style={{ fontSize: '16px', fontWeight: 700, color: '#0D1B3D', margin: '0 0 16px' }}>
-            Join another family
-          </h3>
-          <input value={joinCode} onChange={e => setJoinCode(e.target.value.toUpperCase())}
-            placeholder="FMLY-XXXX"
-            style={{ width: '100%', padding: '13px 16px', borderRadius: '14px', border: '1.5px solid #E5E7EB',
-              fontSize: '16px', fontWeight: 700, letterSpacing: '0.1em', color: '#0D1B3D',
-              fontFamily: 'inherit', marginBottom: '12px', boxSizing: 'border-box', outline: 'none',
-              textTransform: 'uppercase' }}
-            onFocus={e => { e.target.style.borderColor = '#00B67A'; }}
-            onBlur={e  => { e.target.style.borderColor = '#E5E7EB'; }}
-            onKeyDown={e => e.key === 'Enter' && handleJoin()} />
-          <div style={{ display: 'flex', gap: '8px' }}>
-            <button onClick={() => setShowJoin(false)}
-              style={{ flex: 1, padding: '12px', borderRadius: '12px', border: '1px solid #E5E7EB',
-                background: 'white', fontWeight: 600, fontSize: '14px', cursor: 'pointer', fontFamily: 'inherit', color: '#6B7280' }}>
-              Cancel
-            </button>
-            <button onClick={handleJoin} disabled={joining}
-              style={{ flex: 2, padding: '12px', borderRadius: '12px', border: 'none',
-                background: '#00B67A', color: 'white', fontWeight: 700, fontSize: '14px',
-                cursor: 'pointer', fontFamily: 'inherit', display: 'flex', alignItems: 'center',
-                justifyContent: 'center', gap: '8px' }}>
-              {joining ? <Loader2 style={{ width: '16px', height: '16px', animation: 'fam-spin 1s linear infinite' }} /> : null}
-              {joining ? 'Joining…' : 'Join'}
-            </button>
-          </div>
-        </div>
-      )}
 
       <style>{`@keyframes fam-spin{from{transform:rotate(0deg)}to{transform:rotate(360deg)}}`}</style>
     </div>

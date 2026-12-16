@@ -1,5 +1,6 @@
 import axios, { AxiosError, InternalAxiosRequestConfig } from 'axios';
 import { getSupabaseClient } from '@/lib/supabase';
+import { useAuthStore } from '@/lib/store/auth.store';
 
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? 'http://localhost:3001';
 
@@ -11,9 +12,16 @@ export const apiClient = axios.create({
 
 // ── Request interceptor — attach Supabase access token ────────────────────────
 apiClient.interceptors.request.use(async (config: InternalAxiosRequestConfig) => {
+  const cachedToken = useAuthStore.getState().accessToken;
+  if (cachedToken) {
+    config.headers.Authorization = `Bearer ${cachedToken}`;
+    return config;
+  }
+
   const supabase = getSupabaseClient();
   const { data } = await supabase.auth.getSession();
   if (data.session?.access_token) {
+    useAuthStore.getState().setToken(data.session.access_token);
     config.headers.Authorization = `Bearer ${data.session.access_token}`;
   }
   return config;
